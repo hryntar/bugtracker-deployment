@@ -1,0 +1,63 @@
+name: Image size comparison
+
+# Builds three variants of each image and reports their sizes, to justify
+# the multi-stage Dockerfiles used in production.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/image-size.yml
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Write naive and single-stage Dockerfiles
+        run: |
+          mkdir -p /tmp/variants
+
+          # 1) Naive: full Debian-based Node image, everything in one stage
+          cat > /tmp/variants/client.naive <<'EOF'
+          FROM node:22
+          WORKDIR /app
+          COPY . .
+          RUN npm ci && npm run build
+          CMD ["npx", "vite", "preview", "--host", "0.0.0.0"]
+          EOF
+          cat > /tmp/variants/server.naive <<'EOF'
+          FROM node:22
+          WORKDIR /app
+          COPY . .
+          RUN npm ci && DATABASE_URL=postgresql://b:b@localhost/b npx prisma generate && npm run build
+          CMD ["node", "dist/index.js"]
+          EOF
+
+          # 2) Single-stage on Alpine: smaller base, but build tools and dev deps stay in the image
+          sed 's/^FROM node:22$/FROM node:22-alpine/' /tmp/variants/client.naive > /tmp/variants/client.alpine
+          sed 's/^FROM node:22$/FROM node:22-alpine\nRUN apk add --no-cache openssl/' /tmp/variants/server.naive > /tmp/variants/server.alpine
+
+      - name: Build all variants
+        run: |
+          for svc in client server; do
+            docker build -q -t size/$svc:naive        -f /tmp/variants/$svc.naive  ./$svc > /dev/null
+            docker build -q -t size/$svc:single-alpine -f /tmp/variants/$svc.alpine ./$svc > /dev/null
+            docker build -q -t size/$svc:multi-stage   ./$svc > /dev/null
+          done
+
+      - name: Report sizes
+        run: |
+          {
+            echo "## Розмір Docker-образів"
+            echo
+            echo "| Сервіс | Варіант | Розмір (МБ) |"
+            echo "|---|---|---|"
+            for svc in client server; do
+              for v in naive single-alpine multi-stage; do
+                bytes=$(docker image inspect size/$svc:$v --format '{{.Size}}')
+                echo "| $svc | $v | $(( bytes / 1000000 )) |"
+              done
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
