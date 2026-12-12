@@ -23,6 +23,8 @@ start=$(date +%s)
 if up "$NEW_TAG"; then
   echo "$NEW_TAG" > "$STATE_FILE"
   echo "==> Deployed ${NEW_TAG} in $(( $(date +%s) - start ))s"
+  # Make Prometheus re-read its config and alert rules if they changed
+  docker compose kill -s SIGHUP prometheus > /dev/null 2>&1 || true
   docker image prune -f --filter "until=168h" > /dev/null
   exit 0
 fi

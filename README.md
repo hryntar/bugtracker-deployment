@@ -33,7 +33,7 @@
 3. **Docker Hub** — реєстр образів.
 4. **NGINX** — вебсервер для статичних файлів React та reverse proxy для API.
 5. **Terraform** — створення сервера в AWS (інфраструктура як код).
-6. **Prometheus + Grafana** — моніторинг (етап 3).
+6. **Prometheus + Grafana** — моніторинг: метрики API (prom-client), NGINX, контейнерів (cAdvisor) і сервера (node-exporter), правила алертів, дашборд.
 
 ## Конвеєр CI/CD
 
@@ -100,6 +100,26 @@ Job `deploy` запускається після публікації образ
 | Secret | `SSH_PRIVATE_KEY` | вміст `~/.ssh/bugtracker_deploy` (приватний ключ) |
 | Secret | `POSTGRES_PASSWORD` | пароль бази даних (задається один раз: PostgreSQL застосовує його лише при першій ініціалізації тому) |
 | Secret | `JWT_SECRET` | довгий випадковий рядок, напр. `openssl rand -hex 32` |
+| Secret | `GRAFANA_ADMIN_PASSWORD` | пароль адміністратора Grafana |
+
+## Моніторинг
+
+На сервері разом із застосунком працює профіль Compose `monitoring` (`COMPOSE_PROFILES=monitoring` у `.env`):
+
+| Сервіс | Що збирає |
+|---|---|
+| Prometheus | збирає метрики кожні 15 с, зберігає 15 днів, правила алертів у `monitoring/prometheus/alerts.yml` |
+| API `/metrics` | кількість і тривалість запитів за маршрутами та статус-кодами, пам'ять і event loop Node.js |
+| nginx-prometheus-exporter | запити та з'єднання NGINX |
+| cAdvisor | CPU і пам'ять кожного контейнера |
+| node-exporter | CPU, пам'ять, диск і мережа сервера EC2 |
+| Grafana | дашборд «BugTracker — огляд системи» (створюється автоматично з `monitoring/grafana`) |
+
+- Grafana: `http://<SERVER_HOST>/grafana/`, користувач `admin`, пароль — секрет `GRAFANA_ADMIN_PASSWORD`.
+- Prometheus (цілі, алерти) доступний лише через SSH-тунель:
+  `ssh -i ~/.ssh/bugtracker_deploy -L 9090:localhost:9090 ubuntu@<SERVER_HOST>` → http://localhost:9090/targets
+
+Локально моніторинг вмикається так: `COMPOSE_PROFILES=monitoring docker compose up -d --build`.
 
 ## Розробка без Docker
 

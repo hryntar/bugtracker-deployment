@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env';
+import { metricsMiddleware, metricsHandler } from './middleware/metrics.middleware';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware';
 import authRoutes from './modules/auth/auth.routes';
 import userRoutes from './modules/users/user.routes';
@@ -13,11 +14,15 @@ import integrationRoutes from './modules/integrations/integration.routes';
 
 const app = express();
 
+app.use(metricsMiddleware);
 app.use(helmet());
 app.use(cors({ origin: env.corsOrigin }));
 app.use(morgan(process.env.NODE_ENV === 'development' ? 'dev' : 'combined'));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Prometheus scrape endpoint; reachable only inside the Docker network (NGINX does not proxy it)
+app.get('/metrics', metricsHandler);
 
 app.get('/health', (req, res) => {
    res.json({ status: 'ok', timestamp: new Date().toISOString() });
