@@ -97,7 +97,7 @@ export function IssueWorkflowActions({ issue, currentUser, users, isWatching }: 
         users={users.filter((u) => u.role === "DEV")}
         open={assignDialogOpen}
         onOpenChange={setAssignDialogOpen}
-        onAssign={(issueId, assigneeId) => assignMutation.mutate(assigneeId)}
+        onAssign={(_issueId, assigneeId) => assignMutation.mutate(assigneeId)}
         isLoading={assignMutation.isPending}
       />
 
@@ -105,7 +105,7 @@ export function IssueWorkflowActions({ issue, currentUser, users, isWatching }: 
         issue={issue}
         open={statusDialogOpen}
         onOpenChange={setStatusDialogOpen}
-        onChangeStatus={(issueId, status) => statusMutation.mutate(status)}
+        onChangeStatus={(_issueId, status) => statusMutation.mutate(status)}
         isLoading={statusMutation.isPending}
       />
     </>
