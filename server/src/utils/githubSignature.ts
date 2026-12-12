@@ -16,8 +16,13 @@ export function verifyGithubSignature(
    hmac.update(payload);
    const computed = 'sha256=' + hmac.digest('hex');
 
-   return crypto.timingSafeEqual(
-      Buffer.from(signature),
-      Buffer.from(computed)
-   );
+   const received = Buffer.from(signature);
+   const expected = Buffer.from(computed);
+
+   // timingSafeEqual throws on length mismatch, so reject such signatures explicitly
+   if (received.length !== expected.length) {
+      return false;
+   }
+
+   return crypto.timingSafeEqual(received, expected);
 }
