@@ -31,7 +31,7 @@
 2. **GitHub Actions** — CI/CD-конвеєр.
 3. **Docker Hub** — реєстр образів.
 4. **NGINX** — вебсервер для статичних файлів React та reverse proxy для API.
-5. **Terraform** — створення сервера в AWS (етап 2).
+5. **Terraform** — створення сервера в AWS (інфраструктура як код).
 6. **Prometheus + Grafana** — моніторинг (етап 3).
 
 ## Конвеєр CI/CD
@@ -42,6 +42,7 @@
 2. **Server** — `npm ci`, генерація Prisma Client, компіляція TypeScript, тести Vitest + Supertest.
 3. **Smoke test** — збірка обох образів, запуск усього стеку через `docker compose up --wait`, перевірка фронтенду, API через NGINX і захисту маршрутів.
 4. **Publish** (тільки `main`) — публікація образів у Docker Hub з тегами `latest` і SHA коміту.
+5. **Deploy** (тільки `main`) — розгортання на сервер AWS EC2 з автоматичним відкатом і перевіркою публічної адреси.
 
 ## Запуск локально
 
@@ -71,6 +72,33 @@ docker compose down -v            # зупинити і видалити дан�
 |---|---|---|
 | Variable | `DOCKERHUB_USERNAME` | ім'я користувача Docker Hub |
 | Secret | `DOCKERHUB_TOKEN` | Access Token з Docker Hub (Account settings → Personal access tokens, права Read & Write) |
+
+## Сервер в AWS (Terraform)
+
+Інфраструктура описана в `infra/terraform`: EC2 `t3.small` з Ubuntu 24.04 у регіоні `eu-central-1`, security group (80, 443, 22), статична Elastic IP. Docker і Compose встановлюються автоматично при першому старті (`cloud-init.yaml`).
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/bugtracker_deploy -C bugtracker-deploy -N ""
+cd infra/terraform
+cp terraform.tfvars.example terraform.tfvars   # вставте вміст ~/.ssh/bugtracker_deploy.pub
+terraform init
+terraform apply                                # виведе public_ip і команду для SSH
+```
+
+Видалити всю інфраструктуру (щоб зупинити оплату): `terraform destroy`.
+
+## Автоматичне розгортання
+
+Job `deploy` запускається після публікації образів і лише тоді, коли задано змінну `SERVER_HOST`. Він копіює на сервер `compose.yaml` і `infra/deploy/deploy.sh`, формує `.env` із секретів GitHub і запускає скрипт. Скрипт завантажує образи з тегом SHA коміту, перезапускає стек, чекає healthcheck-ів і **автоматично відкочується** на попередню версію, якщо нова не стартувала. Після цього runner перевіряє публічну адресу.
+
+Додаткові налаштування GitHub (Settings → Secrets and variables → Actions):
+
+| Тип | Назва | Значення |
+|---|---|---|
+| Variable | `SERVER_HOST` | `public_ip` з виводу Terraform |
+| Secret | `SSH_PRIVATE_KEY` | вміст `~/.ssh/bugtracker_deploy` (приватний ключ) |
+| Secret | `POSTGRES_PASSWORD` | пароль бази даних (задається один раз: PostgreSQL застосовує його лише при першій ініціалізації тому) |
+| Secret | `JWT_SECRET` | довгий випадковий рядок, напр. `openssl rand -hex 32` |
 
 ## Розробка без Docker
 
