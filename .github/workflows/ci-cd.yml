@@ -142,6 +142,7 @@ jobs:
           POSTGRES_USER=bugtracker
           POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
           JWT_SECRET=${{ secrets.JWT_SECRET }}
+          CORS_ORIGIN=http://${{ vars.SERVER_HOST }}
           HTTP_PORT=80
           EOF
 
