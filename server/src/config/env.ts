@@ -9,6 +9,7 @@ export const env = {
    jwtSecret: process.env.JWT_SECRET,
    jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
    githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET,
+   corsOrigin: process.env.CORS_ORIGIN || '*',
 };
 
 export const validateEnv = (): void => {
@@ -21,5 +22,9 @@ export const validateEnv = (): void => {
 
    if (env.nodeEnv === 'production' && !env.jwtSecret) {
       throw new Error('JWT_SECRET is required in production');
+   }
+
+   if (env.nodeEnv === 'production' && !process.env.CORS_ORIGIN) {
+      throw new Error('CORS_ORIGIN is required in production');
    }
 };
