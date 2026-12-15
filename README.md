@@ -39,11 +39,14 @@
 
 На кожен push і pull request у `main`:
 
-1. **Client** — `npm ci`, ESLint, тести Vitest, збірка Vite.
-2. **Server** — `npm ci`, генерація Prisma Client, компіляція TypeScript, тести Vitest + Supertest.
-3. **Smoke test** — збірка обох образів, запуск усього стеку через `docker compose up --wait`, перевірка фронтенду, API через NGINX і захисту маршрутів.
-4. **Publish** (тільки `main`) — публікація образів у Docker Hub з тегами `latest` і SHA коміту.
-5. **Deploy** (тільки `main`) — розгортання на сервер AWS EC2 з автоматичним відкатом і перевіркою публічної адреси.
+1. **Client** — `npm ci`, ESLint, перевірка типів TypeScript, тести Vitest.
+2. **Server** — `npm ci`, генерація Prisma Client, перевірка типів, тести Vitest + Supertest.
+3. **Build** — кожен Docker-образ збирається **один раз** (з кешем шарів GitHub Actions) і зберігається як артефакт запуску.
+4. **Smoke test** — ті самі образи завантажуються з артефакту, стек запускається через `docker compose up --no-build --wait`, перевіряються фронтенд, API через NGINX і захист маршрутів.
+5. **Publish** (тільки `main`) — ті самі перевірені образи, без повторного збирання, публікуються в Docker Hub з тегами SHA коміту і `latest`.
+6. **Deploy** (тільки `main`) — розгортання на сервер AWS EC2 з автоматичним відкатом і перевіркою публічної адреси.
+
+Принцип «build once, deploy many»: у продакшн потрапляє побітово той самий образ, який пройшов smoke-тест.
 
 ## Запуск локально
 

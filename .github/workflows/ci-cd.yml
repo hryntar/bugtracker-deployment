@@ -13,11 +13,13 @@ concurrency:
 
 env:
   NODE_VERSION: "22"
+  # Image namespace on Docker Hub; "local" keeps the pipeline working in forks without the variable
+  IMAGE_PREFIX: ${{ vars.DOCKERHUB_USERNAME || 'local' }}
 
 jobs:
-  # ---------- CI: React client ----------
+  # ---------- CI: React client (checks only; the production build happens once, in Docker) ----------
   client:
-    name: Client · lint, test, build
+    name: Client · lint, types, test
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -31,12 +33,13 @@ jobs:
           cache-dependency-path: client/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
+      - name: Type check
+        run: npx tsc -b
       - run: npm test
-      - run: npm run build
 
-  # ---------- CI: Express API ----------
+  # ---------- CI: Express API (checks only) ----------
   server:
-    name: Server · build, test
+    name: Server · types, test
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -52,25 +55,57 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npx prisma generate
-      - run: npm run build
+      - name: Type check
+        run: npx tsc --noEmit
       - run: npm test
 
-  # ---------- Validation: build the images and run the whole stack ----------
-  smoke-test:
-    name: Docker · build & smoke test
+  # ---------- Build: each image is built exactly once and stored as an artifact ----------
+  build:
+    name: Docker · build image
     needs: [client, server]
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [client, server]
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          tags: ${{ env.IMAGE_PREFIX }}/bugtracker-${{ matrix.service }}:${{ github.sha }}
+          outputs: type=docker,dest=${{ runner.temp }}/${{ matrix.service }}.tar
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.service }}
+          path: ${{ runner.temp }}/${{ matrix.service }}.tar
+          retention-days: 1
+
+  # ---------- Validation: run the whole stack from exactly those images ----------
+  smoke-test:
+    name: Docker · smoke test
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      - name: Load the built images
+        run: for f in "$RUNNER_TEMP"/images/*.tar; do docker load -i "$f"; done
       - name: Create a throwaway .env
         run: |
           cp .env.example .env
           sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci-$(openssl rand -hex 8)/" .env
           sed -i "s/^JWT_SECRET=.*/JWT_SECRET=ci-$(openssl rand -hex 16)/" .env
-          sed -i "s/^DOCKERHUB_USERNAME=.*/DOCKERHUB_USERNAME=ci/" .env
-      - name: Build and start the stack
-        run: docker compose up -d --build --wait --wait-timeout 180
+          sed -i "s/^DOCKERHUB_USERNAME=.*/DOCKERHUB_USERNAME=${IMAGE_PREFIX}/" .env
+          sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=${GITHUB_SHA}/" .env
+      - name: Start the stack without rebuilding
+        run: docker compose up -d --no-build --wait --wait-timeout 180
       - name: Check the frontend
         run: curl -fsS http://localhost/ | grep -q '<div id="root">'
       - name: Check the API through NGINX
@@ -84,31 +119,31 @@ jobs:
         if: always()
         run: docker compose down -v
 
-  # ---------- CD: publish images to Docker Hub (main branch only) ----------
+  # ---------- CD: push the tested images to Docker Hub (main branch only, no rebuild) ----------
   publish:
-    name: Docker Hub · push images
+    name: Docker Hub · push tested images
     needs: smoke-test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        service: [client, server]
     steps:
-      - uses: actions/checkout@v5
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
       - uses: docker/login-action@v3
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: ./${{ matrix.service }}
-          push: true
-          tags: |
-            ${{ vars.DOCKERHUB_USERNAME }}/bugtracker-${{ matrix.service }}:latest
-            ${{ vars.DOCKERHUB_USERNAME }}/bugtracker-${{ matrix.service }}:${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+      - name: Load, tag as latest and push
+        run: |
+          for svc in client server; do
+            docker load -i "$RUNNER_TEMP/images/$svc.tar"
+            image="$IMAGE_PREFIX/bugtracker-$svc"
+            docker tag "$image:$GITHUB_SHA" "$image:latest"
+            docker push "$image:$GITHUB_SHA"
+            docker push "$image:latest"
+          done
 
   # ---------- CD: deploy the published images to the AWS EC2 server ----------
   deploy:
